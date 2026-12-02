@@ -4,6 +4,7 @@ import abc
 from collections.abc import Sequence
 import dataclasses
 import difflib
+import json
 import logging
 import pathlib
 from typing import Any, Literal, Protocol, TypeAlias
@@ -20,6 +21,7 @@ import openpi.models.tokenizer as _tokenizer
 import openpi.policies.aloha_policy as aloha_policy
 import openpi.policies.droid_policy as droid_policy
 import openpi.policies.kuavo_policy as kuavo_policy
+import openpi.policies.lerobot_v3_policy as lerobot_v3_policy
 import openpi.policies.libero_policy as libero_policy
 import openpi.policies.so101_policy as so101_policy
 import openpi.shared.download as _download
@@ -87,6 +89,8 @@ class DataConfig:
     lerobot_datasets: Sequence[LeRobotDatasetConfig] = ()
     # Directory within the assets directory containing the data assets.
     asset_id: str | None = None
+    # Canonical robot adapter schema to save alongside normalization assets.
+    lerobot_v3_manifest: str | None = None
     # Contains precomputed normalization stats. If None, normalization will not be performed.
     norm_stats: dict[str, _transforms.NormStats] | None = None
 
@@ -466,6 +470,58 @@ class LeRobotSO101DataConfig(DataConfigFactory):
             expected_state_names=so101_policy.STATE_ACTION_NAMES,
             expected_action_names=so101_policy.STATE_ACTION_NAMES,
             required_camera_keys=so101_policy.CAMERA_KEYS,
+        )
+
+
+@dataclasses.dataclass(frozen=True)
+class LeRobotV3DataConfig(DataConfigFactory):
+    """Train Pi0.5 on a LeRobot v3 dataset with an explicit robot adapter."""
+
+    adapter_path: str | None = None
+    tokenizer_path: str | None = None
+    adapter_json: tyro.conf.Suppress[str | None] = None
+
+    @override
+    def create(self, assets_dirs: pathlib.Path, model_config: _model.BaseModelConfig) -> DataConfig:
+        if not isinstance(model_config, pi0_config.Pi0Config) or not model_config.pi05:
+            raise ValueError("pi05_lerobot_v3 requires a Pi0.5 model")
+        payload = self.adapter_json
+        if payload is None:
+            if self.adapter_path is None:
+                raise ValueError("pi05_lerobot_v3 requires an adapter JSON file")
+            payload = epath.Path(self.adapter_path).expanduser().read_text()
+        spec = lerobot_v3_policy.AdapterSpec.from_json(payload)
+        if max(len(spec.state_names), len(spec.action_names)) > model_config.action_dim:
+            raise ValueError(f"State and action dimensions must fit model action_dim={model_config.action_dim}")
+        base_id = self.assets.asset_id or self.repo_id
+        if base_id is tyro.MISSING:
+            raise ValueError("pi05_lerobot_v3 requires a repo ID or asset ID")
+        asset_id = spec.asset_id(base_id)
+        return DataConfig(
+            repo_id=self.repo_id if self.repo_id is not tyro.MISSING else None,
+            root=self.root,
+            lerobot_datasets=tuple(self.lerobot_datasets),
+            asset_id=asset_id,
+            lerobot_v3_manifest=json.dumps(
+                {
+                    "version": 1,
+                    "base_asset_id": base_id,
+                    "adapter": json.loads(spec.to_json()),
+                    "model": dataclasses.asdict(model_config),
+                },
+                indent=2,
+            ),
+            norm_stats=self._load_norm_stats(epath.Path(self.assets.assets_dir or assets_dirs), asset_id),
+            use_quantile_norm=True,
+            data_transforms=spec.transforms(),
+            model_transforms=ModelTransformFactory(tokenizer_path=self.tokenizer_path)(model_config),
+            action_sequence_keys=("action",),
+            prompt_from_task=True,
+            expected_codebase_version="v3.0",
+            expected_robot_type=spec.robot_type,
+            expected_state_names=spec.state_names,
+            expected_action_names=spec.action_names,
+            required_camera_keys=tuple(spec.cameras.values()),
         )
 
 
@@ -1005,6 +1061,15 @@ _CONFIGS = [
         num_workers=4,
         num_train_steps=30_000,
         wandb_enabled=False,
+    ),
+    TrainConfig(
+        name="pi05_lerobot_v3",
+        model=pi0_config.Pi0Config(pi05=True),
+        data=LeRobotV3DataConfig(),
+        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
+        batch_size=1,
+        num_workers=4,
+        num_train_steps=30_000,
     ),
     TrainConfig(
         name="pi05_so101_60",

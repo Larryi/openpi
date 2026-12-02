@@ -99,11 +99,20 @@ def main(
     assets_base_dir: str | None = None,
     batch_size: int | None = None,
     num_workers: int | None = None,
+    repo_id: str | None = None,
+    adapter_path: str | None = None,
+    asset_id: str | None = None,
 ):
     config = _config.get_config(config_name)
     if assets_base_dir is not None:
         config = dataclasses.replace(config, assets_base_dir=assets_base_dir)
     data_overrides = {}
+    if repo_id is not None:
+        data_overrides["repo_id"] = repo_id
+    if adapter_path is not None:
+        data_overrides["adapter_path"] = adapter_path
+    if asset_id is not None:
+        data_overrides["assets"] = dataclasses.replace(config.data.assets, asset_id=asset_id)
     if dataset_root is not None:
         data_overrides["root"] = str(pathlib.Path(dataset_root).expanduser().resolve())
     if tokenizer_path is not None:
@@ -136,7 +145,9 @@ def main(
 
     norm_stats = {key: stats.get_statistics() for key, stats in stats.items()}
 
-    output_path = config.assets_dirs / data_config.repo_id
+    if data_config.asset_id is None:
+        raise ValueError("Data config must have an asset ID to save normalization stats")
+    output_path = pathlib.Path(config.data.assets.assets_dir or config.assets_dirs) / data_config.asset_id
     print(f"Writing stats to: {output_path}")
     normalize.save(output_path, norm_stats)
 

@@ -1,3 +1,5 @@
+import dataclasses
+import json
 import logging
 import os
 import pathlib
@@ -5,7 +7,9 @@ from typing import Any
 
 import jax.numpy as jnp
 
+from openpi.models import pi0_config
 import openpi.models.model as _model
+from openpi.policies import lerobot_v3_policy
 import openpi.policies.policy as _policy
 import openpi.shared.download as download
 from openpi.training import checkpoints as _checkpoints
@@ -22,6 +26,7 @@ def create_trained_policy(
     default_prompt: str | None = None,
     norm_stats: dict[str, transforms.NormStats] | None = None,
     pytorch_device: str | None = None,
+    tokenizer_path: str | None = None,
 ) -> _policy.Policy:
     """Create a policy from a trained checkpoint.
 
@@ -38,12 +43,35 @@ def create_trained_policy(
         pytorch_device: Device to use for PyTorch models (e.g., "cpu", "cuda", "cuda:0").
                       If None and is_pytorch=True, will use "cuda" if available, otherwise "cpu".
 
+        tokenizer_path: Optional local tokenizer path for a generic LeRobot v3 checkpoint.
+
     Note:
         The function automatically detects whether the model is PyTorch-based by checking for the
         presence of "model.safensors" in the checkpoint directory.
     """
     repack_transforms = repack_transforms or transforms.Group()
     checkpoint_dir = download.maybe_download(str(checkpoint_dir))
+    if isinstance(train_config.data, _config.LeRobotV3DataConfig):
+        manifest = json.loads((checkpoint_dir / "assets" / lerobot_v3_policy.MANIFEST_FILENAME).read_text())
+        if manifest.get("version") != 1:
+            raise ValueError(f"Unsupported LeRobot v3 policy manifest version: {manifest.get('version')}")
+        train_config = dataclasses.replace(
+            train_config,
+            model=pi0_config.Pi0Config(**manifest["model"]),
+            data=dataclasses.replace(
+                train_config.data,
+                adapter_json=json.dumps(manifest["adapter"]),
+                assets=_config.AssetsConfig(assets_dir=str(checkpoint_dir / "assets"), asset_id=manifest["base_asset_id"]),
+                tokenizer_path=tokenizer_path or train_config.data.tokenizer_path,
+            ),
+            policy_metadata={
+                **(train_config.policy_metadata or {}),
+                "lerobot_v3_adapter": manifest["adapter"],
+                "action_horizon": manifest["model"]["action_horizon"],
+            },
+        )
+    elif tokenizer_path is not None:
+        raise ValueError("tokenizer_path override is supported for pi05_lerobot_v3")
 
     # Check if this is a PyTorch model by looking for model.safetensors
     weight_path = os.path.join(checkpoint_dir, "model.safetensors")

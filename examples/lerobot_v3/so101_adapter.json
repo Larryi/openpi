@@ -1,0 +1,23 @@
+{
+  "robot_type": "so101_follower",
+  "cameras": {
+    "base_0_rgb": "observation.images.front",
+    "right_wrist_0_rgb": "observation.images.wrist"
+  },
+  "state_names": [
+    "shoulder_pan.pos",
+    "shoulder_lift.pos",
+    "elbow_flex.pos",
+    "wrist_flex.pos",
+    "wrist_roll.pos",
+    "gripper.pos"
+  ],
+  "action_names": [
+    "shoulder_pan.pos",
+    "shoulder_lift.pos",
+    "elbow_flex.pos",
+    "wrist_flex.pos",
+    "wrist_roll.pos",
+    "gripper.pos"
+  ]
+}

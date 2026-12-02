@@ -11,6 +11,7 @@ import jax
 import orbax.checkpoint as ocp
 import orbax.checkpoint.future as future
 
+from openpi.policies import lerobot_v3_policy
 from openpi.shared import array_typing as at
 import openpi.shared.normalize as _normalize
 import openpi.training.data_loader as _data_loader
@@ -80,6 +81,8 @@ def save_state(
         norm_stats = data_config.norm_stats
         if norm_stats is not None and data_config.asset_id is not None:
             _normalize.save(directory / data_config.asset_id, norm_stats)
+        if data_config.lerobot_v3_manifest is not None:
+            (directory / lerobot_v3_policy.MANIFEST_FILENAME).write_text(data_config.lerobot_v3_manifest + "\n")
 
     # Split params that can be used for inference into a separate item.
     with at.disable_typechecking():
