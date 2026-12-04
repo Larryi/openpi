@@ -283,10 +283,10 @@ def validate_lerobot_metadata(
             )
         return tuple(names[name_key])
 
-    for key, name_key, expected in (
-        ("observation.state", "state_names", data_config.expected_state_names),
-        ("action", "action_names", data_config.expected_action_names),
-    ):
+    state_sources = data_config.expected_state_sources or {"observation.state": data_config.expected_state_names}
+    layouts = [(key, "state_names", expected) for key, expected in state_sources.items()]
+    layouts.append(("action", "action_names", data_config.expected_action_names))
+    for key, name_key, expected in layouts:
         if expected is not None and (actual := feature_names(key, name_key)) != tuple(expected):
             raise ValueError(
                 f"Unexpected {key} layout for {source_name!r} at {location}: "

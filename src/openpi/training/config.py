@@ -119,6 +119,7 @@ class DataConfig:
     expected_codebase_version: str | None = None
     expected_robot_type: str | None = None
     expected_state_names: Sequence[str] | None = None
+    expected_state_sources: dict[str, Sequence[str]] | None = None
     expected_action_names: Sequence[str] | None = None
     required_camera_keys: Sequence[str] = ()
 
@@ -519,7 +520,8 @@ class LeRobotV3DataConfig(DataConfigFactory):
             prompt_from_task=True,
             expected_codebase_version="v3.0",
             expected_robot_type=spec.robot_type,
-            expected_state_names=spec.state_names,
+            expected_state_names=None if spec.state_sources else spec.state_names,
+            expected_state_sources=spec.state_sources or None,
             expected_action_names=spec.action_names,
             required_camera_keys=tuple(spec.cameras.values()),
         )

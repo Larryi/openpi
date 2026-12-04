@@ -44,3 +44,32 @@ def test_adapter_rejects_unknown_delta_reference():
             '{"cameras":{"base_0_rgb":"front"},"state_names":["x"],'
             '"action_names":["target"],"delta_actions":{"target":"unknown"}}'
         )
+
+
+def test_adapter_selects_state_names_from_multiple_raw_columns():
+    spec = lerobot_v3_policy.AdapterSpec.from_json(
+        json.dumps(
+            {
+                "cameras": {"base_0_rgb": "front"},
+                "state_sources": {
+                    "observation.state": ["left_finger", "right_finger"],
+                    "observation.tcp_world": ["left_x", "right_x"],
+                },
+                "state_names": ["right_x", "left_x", "left_finger"],
+                "action_names": ["left_x_target"],
+            }
+        )
+    )
+    inputs = transforms.compose(spec.transforms().inputs)
+    sample = {
+        "observation.state": [0.4, 1.6],
+        "observation.tcp_world": [2.0, 3.0],
+        "front": np.ones((8, 10, 3), dtype=np.uint8),
+        "action": [[4.0], [5.0]],
+    }
+    result = inputs(sample)
+    np.testing.assert_allclose(result["state"], [3.0, 2.0, 0.4])
+    np.testing.assert_array_equal(result["actions"], sample["action"])
+    assert lerobot_v3_policy.AdapterSpec.from_json(spec.to_json()).asset_id("test") == spec.asset_id("test")
+    with pytest.raises(ValueError, match="Missing state observation"):
+        inputs({key: value for key, value in sample.items() if key != "observation.tcp_world"})

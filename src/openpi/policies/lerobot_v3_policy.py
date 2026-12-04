@@ -12,6 +12,14 @@ from openpi.models import model
 MANIFEST_FILENAME = "lerobot_v3_policy.json"
 
 
+def _names(names, label):
+    if not isinstance(names, list) or not names or any(not isinstance(name, str) or not name for name in names):
+        raise ValueError(f"{label} must be a nonempty list of feature names")
+    if len(set(names)) != len(names):
+        raise ValueError(f"{label} must contain unique names")
+    return tuple(names)
+
+
 @dataclasses.dataclass(frozen=True)
 class AdapterSpec:
     """Names follow dataset vector order. Cameras map model slots to raw observation keys."""
@@ -21,17 +29,21 @@ class AdapterSpec:
     action_names: tuple[str, ...]
     robot_type: str | None = None
     delta_actions: dict[str, str] = dataclasses.field(default_factory=dict)
+    # Full raw column orders. state_names selects and orders the model's state.
+    state_sources: dict[str, tuple[str, ...]] = dataclasses.field(default_factory=dict)
 
     @classmethod
     def from_json(cls, payload: str) -> "AdapterSpec":
         data = json.loads(payload)
         for key in ("state_names", "action_names"):
-            names = data.get(key)
-            if not isinstance(names, list) or not names or any(not isinstance(name, str) or not name for name in names):
-                raise ValueError(f"{key} must be a nonempty list of feature names")
-            if len(set(names)) != len(names):
-                raise ValueError(f"{key} must contain unique names")
-            data[key] = tuple(names)
+            data[key] = _names(data.get(key), key)
+        sources = data.get("state_sources", {})
+        if not isinstance(sources, dict) or any(not key or not key.startswith("observation.") for key in sources):
+            raise ValueError("state_sources must map observation columns to their full raw feature names")
+        data["state_sources"] = {key: _names(names, key) for key, names in sources.items()}
+        flat_names = [name for names in data["state_sources"].values() for name in names]
+        if sources and (len(flat_names) != len(set(flat_names)) or set(data["state_names"]) - set(flat_names)):
+            raise ValueError("state_sources must identify every selected state name unambiguously")
         spec = cls(**data)
         if (
             not isinstance(spec.cameras, dict)
@@ -49,7 +61,25 @@ class AdapterSpec:
         return spec
 
     def to_json(self) -> str:
-        return json.dumps(dataclasses.asdict(self), sort_keys=True)
+        payload = dataclasses.asdict(self)
+        if not self.state_sources:
+            # Keep existing adapters' normalization fingerprints and manifests.
+            del payload["state_sources"]
+        return json.dumps(payload, sort_keys=True)
+
+    def state_vector(self, data: dict) -> np.ndarray:
+        """Project named state columns for an individual observation or a batch."""
+        if not self.state_sources:
+            return np.asarray(data["observation.state"], dtype=np.float32)
+        values_by_name = {}
+        for feature, names in self.state_sources.items():
+            if feature not in data:
+                raise ValueError(f"Missing state observation {feature!r}")
+            values = np.asarray(data[feature], dtype=np.float32)
+            if values.ndim == 0 or values.shape[-1] != len(names):
+                raise ValueError(f"Unexpected {feature} shape {values.shape}; expected {len(names)} values per frame")
+            values_by_name.update((name, values[..., index]) for index, name in enumerate(names))
+        return np.stack([values_by_name[name] for name in self.state_names], axis=-1)
 
     def asset_id(self, base_id: str) -> str:
         digest = hashlib.sha256(self.to_json().encode()).hexdigest()[:16]
@@ -88,7 +118,7 @@ class Inputs(transforms.DataTransformFn):
     def __call__(self, data: dict) -> dict:
         images = {slot: _rgb(data[key]) for slot, key in self.spec.cameras.items()}
         blank = np.zeros_like(next(iter(images.values())))
-        state = np.asarray(data["observation.state"], dtype=np.float32)
+        state = self.spec.state_vector(data)
         if state.shape != (len(self.spec.state_names),):
             raise ValueError(f"Unexpected state shape {state.shape}; expected {len(self.spec.state_names)} values")
         result = {

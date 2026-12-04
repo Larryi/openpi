@@ -4,6 +4,7 @@ import types
 import jax
 from lerobot.datasets.lerobot_dataset import LeRobotDataset
 import numpy as np
+import pytest
 
 from openpi.models import pi0_config
 from openpi.training import config as _config
@@ -113,6 +114,22 @@ def test_validate_lerobot_metadata_accepts_list_feature_names():
     )
 
     _data_loader.validate_lerobot_metadata(metadata, data_config)
+
+
+def test_validate_lerobot_metadata_checks_raw_state_source_order():
+    key = "observation.tcp_world"
+    metadata = types.SimpleNamespace(
+        features={"observation.state": {"names": ["left_finger"]}, key: {"names": ["left_x", "right_x"]}},
+        camera_keys=[],
+    )
+    config = _config.DataConfig(
+        expected_state_sources={"observation.state": ("left_finger",), key: ("left_x", "right_x")},
+    )
+    _data_loader.validate_lerobot_metadata(metadata, config)
+
+    metadata.features[key]["names"].reverse()
+    with pytest.raises(ValueError, match="Unexpected observation.tcp_world layout"):
+        _data_loader.validate_lerobot_metadata(metadata, config)
 
 
 def test_torch_data_loader():

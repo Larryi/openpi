@@ -49,3 +49,17 @@ The client sends one observation with the camera keys from the adapter, a one-di
 `actions` with shape `[action_horizon, len(action_names)]` in dataset units and order.
 Server metadata includes the adapter and action horizon. Hardware I/O remains in the deployment
 client. Weighted dataset mixtures share one adapter and FPS.
+
+### Selecting state dimensions from multiple columns
+
+Set `state_sources` to the full name order of each raw observation vector. The
+adapter assembles `state_names` in the order listed, and the loader checks each
+source's metadata before training. For example, a task can read right-arm and
+left-arm world TCPs followed by selected left-hand joints, while discarding
+unneeded right-hand joints. Omitting `state_sources` reads `observation.state`
+directly, as in the original adapters.
+
+Use a separate adapter and normalization assets for each state/action contract.
+Serving inputs must provide the same raw observation columns as training. A
+dataset that already materializes the desired vector as `observation.state` can
+use the simpler adapter without `state_sources`.
