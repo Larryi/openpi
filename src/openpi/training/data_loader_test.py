@@ -2,11 +2,40 @@ import dataclasses
 import types
 
 import jax
+from lerobot.datasets.lerobot_dataset import LeRobotDataset
 import numpy as np
 
 from openpi.models import pi0_config
 from openpi.training import config as _config
 from openpi.training import data_loader as _data_loader
+
+
+def test_create_torch_dataset_reads_local_lerobot_v3_episode(tmp_path):
+    repo_id = "test/lerobot-v3"
+    root = tmp_path / "dataset"
+    writer = LeRobotDataset.create(
+        repo_id,
+        fps=10,
+        features={"action": {"dtype": "float32", "shape": (2,), "names": ["joint_1", "joint_2"]}},
+        root=root,
+        use_videos=False,
+    )
+    for action in (1.0, 2.0):
+        writer.add_frame({"action": np.array([action, -action], dtype=np.float32), "task": "Move the joints"})
+    writer.save_episode()
+    writer.finalize()
+    assert writer.meta.info["codebase_version"] == "v3.0"
+
+    dataset = _data_loader.create_torch_dataset(
+        _config.DataConfig(repo_id=repo_id, root=str(root), action_sequence_keys=("action",), prompt_from_task=True),
+        action_horizon=2,
+        model_config=pi0_config.Pi0Config(),
+    )
+
+    assert len(dataset) == 2
+    frame = dataset[0]
+    np.testing.assert_array_equal(frame["action"], [[1.0, -1.0], [2.0, -2.0]])
+    assert frame["prompt"] == "Move the joints"
 
 
 class _IndexDataset:

@@ -63,7 +63,17 @@ rlds = [
 ]
 
 [tool.uv]
-override-dependencies = ["ml-dtypes==0.4.1", "tensorstore==0.1.74"]
+constraint-dependencies = [
+    # Keep the PyArrow wheel compatible with the project's NumPy 1.x requirement.
+    "pyarrow<=21.0.0",
+]
+override-dependencies = [
+    "ml-dtypes==0.4.1",
+    "tensorstore==0.1.74",
+    # LeRobot's newer Rerun versions require NumPy 2. Keep the NumPy 1.x
+    # version for dataset loading and training. LeRobot visualization is unverified.
+    "rerun-sdk==0.23.1",
+]
 
 [tool.uv.sources]
 openpi-client = { workspace = true }
