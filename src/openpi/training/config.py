@@ -74,7 +74,7 @@ class LeRobotDatasetConfig:
     repo_id: str
     root: str | None = None
     weight: float = 1.0
-    episodes: Sequence[int] | None = None
+    episodes: tuple[int, ...] | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -478,6 +478,7 @@ class LeRobotSO101DataConfig(DataConfigFactory):
 class LeRobotV3DataConfig(DataConfigFactory):
     """Train Pi0.5 on a LeRobot v3 dataset with an explicit robot adapter."""
 
+    repo_id: str | None = None
     adapter_path: str | None = None
     tokenizer_path: str | None = None
     adapter_json: tyro.conf.Suppress[str | None] = None
@@ -486,20 +487,35 @@ class LeRobotV3DataConfig(DataConfigFactory):
     def create(self, assets_dirs: pathlib.Path, model_config: _model.BaseModelConfig) -> DataConfig:
         if not isinstance(model_config, pi0_config.Pi0Config) or not model_config.pi05:
             raise ValueError("pi05_lerobot_v3 requires a Pi0.5 model")
+        repo_id = self.repo_id if self.repo_id is not tyro.MISSING else None
+        bundled = None
         payload = self.adapter_json
         if payload is None:
-            if self.adapter_path is None:
+            if self.adapter_path is not None:
+                adapter_path = epath.Path(self.adapter_path).expanduser()
+            elif self.root and not self.lerobot_datasets:
+                bundled = epath.Path(self.root).expanduser().resolve() / "openpi"
+                adapter_path = bundled / "adapter.json"
+                if not adapter_path.is_file():
+                    raise ValueError(f"No adapter at {adapter_path}. Supply --data.adapter-path to use another file.")
+                repo_id = repo_id or bundled.parent.name
+            else:
                 raise ValueError("pi05_lerobot_v3 requires an adapter JSON file")
-            payload = epath.Path(self.adapter_path).expanduser().read_text()
+            payload = adapter_path.read_text()
         spec = lerobot_v3_policy.AdapterSpec.from_json(payload)
         if max(len(spec.state_names), len(spec.action_names)) > model_config.action_dim:
             raise ValueError(f"State and action dimensions must fit model action_dim={model_config.action_dim}")
-        base_id = self.assets.asset_id or self.repo_id
-        if base_id is tyro.MISSING:
+        base_id = self.assets.asset_id or repo_id
+        if not base_id:
             raise ValueError("pi05_lerobot_v3 requires a repo ID or asset ID")
         asset_id = spec.asset_id(base_id)
+        stats_dir = epath.Path(self.assets.assets_dir or assets_dirs)
+        if bundled is not None and self.assets.assets_dir is None:
+            dataset_stats = bundled / "assets" / assets_dirs.name
+            if (dataset_stats / asset_id / "norm_stats.json").is_file():
+                stats_dir = dataset_stats
         return DataConfig(
-            repo_id=self.repo_id if self.repo_id is not tyro.MISSING else None,
+            repo_id=repo_id,
             root=self.root,
             lerobot_datasets=tuple(self.lerobot_datasets),
             asset_id=asset_id,
@@ -512,7 +528,7 @@ class LeRobotV3DataConfig(DataConfigFactory):
                 },
                 indent=2,
             ),
-            norm_stats=self._load_norm_stats(epath.Path(self.assets.assets_dir or assets_dirs), asset_id),
+            norm_stats=self._load_norm_stats(stats_dir, asset_id),
             use_quantile_norm=True,
             data_transforms=spec.transforms(),
             model_transforms=ModelTransformFactory(tokenizer_path=self.tokenizer_path)(model_config),
