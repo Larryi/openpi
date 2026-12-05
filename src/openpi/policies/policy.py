@@ -33,6 +33,7 @@ class Policy(BasePolicy):
         metadata: dict[str, Any] | None = None,
         pytorch_device: str = "cpu",
         is_pytorch: bool = False,
+        model_config: _model.BaseModelConfig | None = None,
     ):
         """Initialize the Policy.
 
@@ -46,8 +47,10 @@ class Policy(BasePolicy):
             pytorch_device: Device to use for PyTorch models (e.g., "cpu", "cuda:0").
                           Only relevant when is_pytorch=True.
             is_pytorch: Whether the model is a PyTorch model. If False, assumes JAX model.
+            model_config: Model input specification used for JAX warmup.
         """
         self._model = model
+        self._model_config = model_config
         self._input_transform = _transforms.compose(transforms)
         self._output_transform = _transforms.compose(output_transforms)
         self._sample_kwargs = sample_kwargs or {}
@@ -63,6 +66,14 @@ class Policy(BasePolicy):
             # JAX model setup
             self._sample_actions = nnx_utils.module_jit(model.sample_actions)
             self._rng = rng or jax.random.key(0)
+
+    def warmup(self) -> None:
+        """Compile and execute standard batch-one JAX inference."""
+        if self._is_pytorch_model or self._model_config is None:
+            return
+        observation = self._model_config.fake_obs()
+        _, sample_rng = jax.random.split(self._rng)
+        jax.block_until_ready(self._sample_actions(sample_rng, observation, **self._sample_kwargs))
 
     @override
     def infer(self, obs: dict, *, noise: np.ndarray | None = None) -> dict:  # type: ignore[misc]

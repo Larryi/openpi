@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Callable
 import http
 import logging
 import time
@@ -24,11 +25,16 @@ class WebsocketPolicyServer:
         host: str = "0.0.0.0",
         port: int | None = None,
         metadata: dict | None = None,
+        *,
+        rtc_defaults: dict[str, int | float] | None = None,
+        warmup: Callable[[], None] | None = None,
     ) -> None:
         self._policy = policy
         self._host = host
         self._port = port
         self._metadata = metadata or {}
+        self._rtc_defaults = rtc_defaults or {}
+        self._warmup = warmup
         logging.getLogger("websockets.server").setLevel(logging.INFO)
 
     def serve_forever(self) -> None:
@@ -42,7 +48,15 @@ class WebsocketPolicyServer:
             compression=None,
             max_size=None,
             process_request=_health_check,
+            start_serving=False,
         ) as server:
+            if self._warmup is not None:
+                logger.info("WebSocket bound to %s:%s. Starting policy warmup.", self._host, self._port)
+                start_time = time.monotonic()
+                self._warmup()
+                logger.info("Policy warmup finished in %.2f s.", time.monotonic() - start_time)
+            await server.start_serving()
+            logger.info("Policy server ready for inference.")
             await server.serve_forever()
 
     async def _handler(self, websocket: _server.ServerConnection):
@@ -56,6 +70,8 @@ class WebsocketPolicyServer:
             try:
                 start_time = time.monotonic()
                 obs = msgpack_numpy.unpackb(await websocket.recv())
+                if obs.get("rtc") is not None and self._rtc_defaults:
+                    obs["rtc"] = {**self._rtc_defaults, **obs["rtc"]}
 
                 infer_time = time.monotonic()
                 action = self._policy.infer(obs)

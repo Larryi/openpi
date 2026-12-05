@@ -104,6 +104,7 @@ def create_policy(args: Args) -> _policy.Policy:
 def main(args: Args) -> None:
     policy = create_policy(args)
     policy_metadata = policy.metadata
+    warmup = policy.warmup
 
     # Record the policy's behavior.
     if args.record:
@@ -118,6 +119,7 @@ def main(args: Args) -> None:
         host="0.0.0.0",
         port=args.port,
         metadata=policy_metadata,
+        warmup=warmup,
     )
     server.serve_forever()
 
